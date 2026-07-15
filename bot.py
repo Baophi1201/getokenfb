@@ -4,10 +4,13 @@
 # ============================================================
 
 import re
+import os
+import sys
 import random
 import string
 import json
 import time
+import subprocess
 import traceback
 import requests
 import uuid
@@ -30,7 +33,10 @@ from telegram.ext import (
     filters,
 )
 
-TOKEN = "8920316117:AAHM-nV7uAvC-9dMCQgErm9iSBE5zihPQuw"  # <-- Thay bằng token bot thật của bạn
+TOKEN = "8920316117:AAHM-nV7uAvC-9dMCQgErm9iSBE5zihPQuw"
+ADMIN_ID = 0        # <-- Thay bằng Telegram user ID của bạn (để bảo vệ lệnh /update)
+GITHUB_REPO = "https://github.com/Baophi1201/getokenfb.git"
+BOT_SCRIPT = os.path.abspath(__file__)  # Đường dẫn file bot hiện tại
 
 # ============================================================
 #  STATES cho ConversationHandler
@@ -603,6 +609,45 @@ async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
+async def cmd_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Pull code mới từ GitHub rồi restart bot."""
+    user_id = update.effective_user.id
+    if ADMIN_ID != 0 and user_id != ADMIN_ID:
+        await update.message.reply_text("⛔ Bạn không có quyền dùng lệnh này.")
+        return
+
+    await update.message.reply_text("⏳ Đang pull code mới từ GitHub...")
+
+    work_dir = os.path.dirname(BOT_SCRIPT)
+
+    try:
+        # Nếu chưa có .git thì clone, nếu có rồi thì pull
+        git_dir = os.path.join(work_dir, ".git")
+        if not os.path.exists(git_dir):
+            result = subprocess.run(
+                ["git", "clone", GITHUB_REPO, "."],
+                cwd=work_dir, capture_output=True, text=True
+            )
+        else:
+            result = subprocess.run(
+                ["git", "pull", "origin", "main"],
+                cwd=work_dir, capture_output=True, text=True
+            )
+
+        output = result.stdout.strip() or result.stderr.strip() or "Không có output"
+        await update.message.reply_text(
+            f"✅ Pull xong!\n\n<code>{output}</code>\n\n⏳ Đang restart bot...",
+            parse_mode="HTML",
+        )
+    except Exception as e:
+        await update.message.reply_text(f"❌ Lỗi khi pull: {e}")
+        return
+
+    # Restart: spawn process mới rồi thoát process hiện tại
+    subprocess.Popen([sys.executable, BOT_SCRIPT])
+    os.kill(os.getpid(), 9)
+
+
 # ============================================================
 #  KHỞI ĐỘNG BOT
 # ============================================================
@@ -625,6 +670,7 @@ def main():
     )
 
     app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("update", cmd_update))
     app.add_handler(conv)
 
     print("Bot đang chạy...")
